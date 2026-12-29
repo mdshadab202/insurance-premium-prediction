@@ -1,42 +1,41 @@
-from flask import Flask ,render_template, request, jsonify
-import numpy as np
+from pathlib import Path
+import math
+
+import joblib
 import pandas as pd
-from sklearn.preprocessing import StandardScaler
-from src.Mlproject.pipelines.prediction_pipelines import CustomData,PredictPipelines
+from flask import Flask, render_template, request
+
+app = application = Flask(__name__)
+MODEL_PATH = Path(__file__).resolve().parent / "artifacts/expense_pipeline.joblib"
 
 
-application= Flask(__name__)
+def parse_form(form):
+    age, bmi, children = int(form["age"]), float(form["bmi"]), int(form["children"])
+    if not (18 <= age <= 100 and math.isfinite(bmi) and 10 <= bmi <= 70 and 0 <= children <= 10):
+        raise ValueError("Enter plausible age, BMI and number of children.")
+    values = {"age": age, "bmi": bmi, "children": children}
+    for name, choices in {"sex": {"male", "female"}, "smoker": {"yes", "no"}, "region": {"northeast", "northwest", "southeast", "southwest"}}.items():
+        if form.get(name) not in choices:
+            raise ValueError("Select a valid option for every field.")
+        values[name] = form[name]
+    return values
 
-app= application
 
-##Route for a home page
-@app.route('/')
-def index():
-    return render_template('index.html')
+@app.route("/", methods=["GET", "POST"])
+@app.route("/prediction", methods=["GET", "POST"])
+def predict():
+    if request.method == "GET":
+        return render_template("index.html")
+    try:
+        features = parse_form(request.form)
+    except (KeyError, TypeError, ValueError):
+        return render_template("index.html", error="Please complete all fields with valid values."), 400
+    if not MODEL_PATH.is_file():
+        return render_template("index.html", error="Train the model first: python train.py"), 503
+    model = joblib.load(MODEL_PATH)  # Load only the artifact generated locally by train.py.
+    result = max(float(model.predict(pd.DataFrame([features]))[0]), 0)
+    return render_template("index.html", results=f"{result:,.2f}")
 
-@app.route('/prediction',methods=['GET','POST'])
-def predict_datapoint():
-    if request.method=='GET':
-        return render_template('index.html')
-    else:
-        data =CustomData(
-            age=int(request.form.get('age')),
-            sex=request.form.get('sex'),
-            bmi=float(request.form.get('bmi')),
-            children=request.form.get('children'),
-            smoker=request.form.get('smoker'),
-            region=request.form.get('region'),
-            expenses=request.form.get('expenses')
-            
-        )
-        
-        predict_df = data.get_data_as_data_frame()
-        print(predict_df)
-        
-        predict_pipelines=PredictPipelines()
-        results = predict_pipelines.predict(predict_df)
-        return render_template('index.html',results=results[0])
-    
-if __name__ =="__main__":
-    app.run(host="0.0.0.0",debug=True)
-    
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", debug=False)
